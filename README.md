@@ -82,6 +82,23 @@ Worth knowing before switching:
   1.x release and will receive no further fixes, including security fixes. It
   remains protocol compatible with 2.x, so it still syncs with up-to-date peers.
 
+### Low battery and a damaged index
+
+A device that runs flat while Syncthing is writing can damage the files on the
+card. Two things guard against that:
+
+- **Syncthing pauses at 10% battery.** It starts again when the device is
+  charging or back at 15%. The pak shows a note while it is paused. Devices that
+  do not report their battery under `/sys/class/power_supply` are not paused.
+- **A damaged index is replaced.** Without this, Syncthing 2.x reports
+  `database disk image is malformed` and retries forever. The pak moves the index
+  to `index-v2.damaged` and Syncthing builds a new one by scanning the folders,
+  which takes a while with many files. Files, folders, devices and the device ID
+  are not touched. It happens at most once while Syncthing is running, because an
+  index that is damaged again right away means the card needs repair.
+
+What it did is logged in `Syncthing.guard.txt`, in the folder below.
+
 ### Debug Logging
 
 Debug logs are written to the`$SDCARD_PATH/.userdata/$PLATFORM/logs/` folder.

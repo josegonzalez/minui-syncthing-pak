@@ -18,6 +18,19 @@ export SSL_CERT_FILE="$PAK_DIR/certs/ca-certificates.crt"
 
 # shellcheck source=bin/syncthing-version.sh
 . "$BIN_DIR/syncthing-version.sh"
+# shellcheck source=bin/index-check.sh
+. "$BIN_DIR/index-check.sh"
+# shellcheck source=bin/guard-files.sh
+. "$BIN_DIR/guard-files.sh"
+
+# The guard restarts Syncthing through this script, and must not be replaced by
+# a second one when it does.
+start_guard() {
+    [ -z "$SYNCTHING_GUARDED" ] || return 0
+    guard_stop
+    chmod +x "$BIN_DIR/service-guard" "$BIN_DIR/service-is-running"
+    ("$BIN_DIR/service-guard" >"$LOGS_PATH/$PAK_NAME.guard.txt" 2>&1 &) &
+}
 
 main() {
     cd "$SDCARD_PATH" || return 1
@@ -60,6 +73,11 @@ main() {
 
     sed -i "s|<address>127.0.0.1:8384</address>|<address>0.0.0.0:8384</address>|g" "$USERDATA_PATH/Syncthing/config/config.xml"
 
+    if [ "$syncthing_version" = 2 ] && ! service-is-running && index_is_short; then
+        echo "The index is damaged, building a new one"
+        index_set_aside
+    fi
+
     echo "Running Syncthing"
     set -- "--home=$USERDATA_PATH/Syncthing/config/"
     if [ "$syncthing_version" = 1 ]; then
@@ -68,7 +86,8 @@ main() {
         # config.xml.v52 before rewriting it, so the switch can be undone.
         set -- --allow-newer-config "$@"
     fi
-    (syncthing serve "$@" >"$LOGS_PATH/$PAK_NAME.service.txt" &) &
+    (syncthing serve "$@" >"$LOGS_PATH/$PAK_NAME.service.txt" 2>&1 &) &
+    start_guard
 }
 
 main "$@"

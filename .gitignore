@@ -4,7 +4,11 @@ bin/*
 res/fonts/*
 !res/fonts/.gitkeep
 
+!bin/battery.sh
+!bin/guard-files.sh
+!bin/index-check.sh
 !bin/on-boot
+!bin/service-guard
 !bin/service-is-running
 !bin/service-off
 !bin/service-on

@@ -1,0 +1,92 @@
+#!/bin/sh
+# Runs next to Syncthing, started by service-on and stopped by service-off.
+#
+# - Stops Syncthing while the battery is low, so the power does not go in the
+#   middle of a write, and starts it again once the device is charging.
+# - Replaces the index when Syncthing reports that it is damaged.
+BIN_DIR="$(dirname "$0")"
+PAK_DIR="$(dirname "$BIN_DIR")"
+PAK_NAME="$(basename "$PAK_DIR")"
+PAK_NAME="${PAK_NAME%.*}"
+
+# shellcheck source=bin/battery.sh
+. "$BIN_DIR/battery.sh"
+# shellcheck source=bin/index-check.sh
+. "$BIN_DIR/index-check.sh"
+# shellcheck source=bin/guard-files.sh
+. "$BIN_DIR/guard-files.sh"
+
+GUARD_INTERVAL="${GUARD_INTERVAL:-30}"
+SERVICE_LOG="$LOGS_PATH/$PAK_NAME.service.txt"
+
+log() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') $*"
+}
+
+is_running() {
+    "$BIN_DIR/service-is-running" >/dev/null 2>&1
+}
+
+# Asks Syncthing to stop, which also lets it finish its index, and waits for it.
+stop_syncthing() {
+    killall syncthing >/dev/null 2>&1
+    counter=0
+    while is_running; do
+        counter=$((counter + 1))
+        if [ "$counter" -gt 20 ]; then
+            log "Syncthing did not stop in 20 seconds, killing it"
+            killall -9 syncthing >/dev/null 2>&1
+            sleep 1
+            break
+        fi
+        sleep 1
+    done
+    sync
+}
+
+start_syncthing() {
+    SYNCTHING_GUARDED=1 "$BIN_DIR/service-on" >/dev/null 2>&1
+}
+
+main() {
+    echo "$$" >"$GUARD_PID_FILE"
+    rm -f "$GUARD_PAUSED_FILE"
+    replaced=0
+    missing=0
+
+    while true; do
+        if [ -f "$GUARD_PAUSED_FILE" ]; then
+            if battery_is_ok_again; then
+                log "Battery: $(battery_read). Starting Syncthing again"
+                rm -f "$GUARD_PAUSED_FILE"
+                start_syncthing
+            fi
+        elif battery_is_low; then
+            log "Battery: $(battery_read). Stopping Syncthing until the device is charging"
+            touch "$GUARD_PAUSED_FILE"
+            stop_syncthing
+        elif [ "$replaced" = 0 ] && index_reported_damaged "$SERVICE_LOG"; then
+            # Once only. If the new index is damaged too, the card is the
+            # problem, and scanning it over and over will not help.
+            replaced=1
+            log "Syncthing reports a damaged index. Building a new one"
+            stop_syncthing
+            if ! index_set_aside; then
+                log "Could not move the damaged index. Is the card read-only?"
+            fi
+            start_syncthing
+        elif is_running; then
+            missing=0
+        else
+            # Stopped by something else. Allow for a slow start, then leave.
+            missing=$((missing + 1))
+            [ "$missing" -lt 3 ] || break
+        fi
+        sleep "$GUARD_INTERVAL"
+    done
+
+    log "Syncthing is no longer running"
+    rm -f "$GUARD_PID_FILE"
+}
+
+main "$@"
