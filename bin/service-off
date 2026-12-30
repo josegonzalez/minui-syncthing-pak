@@ -10,4 +10,17 @@ cd "$PAK_DIR" || exit 1
 
 SERVICE_NAME="syncthing"
 
+# shellcheck source=bin/guard-files.sh
+. "$BIN_DIR/guard-files.sh"
+
+# The guard goes first, or it could start Syncthing again.
+guard_stop
+
+# Paused for a low battery: there is no process left to stop.
+if [ -f "$GUARD_PAUSED_FILE" ]; then
+    rm -f "$GUARD_PAUSED_FILE"
+    killall "$SERVICE_NAME" 2>/dev/null
+    exit 0
+fi
+
 killall "$SERVICE_NAME"

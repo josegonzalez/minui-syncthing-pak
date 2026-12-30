@@ -33,6 +33,8 @@ NETWORK_SCHEME="http"
 
 # shellcheck source=bin/syncthing-version.sh
 . "$PAK_DIR/bin/syncthing-version.sh"
+# shellcheck source=bin/guard-files.sh
+. "$PAK_DIR/bin/guard-files.sh"
 
 show_message() {
     message="$1"
@@ -148,6 +150,12 @@ wait_for_service_to_stop() {
     done
 }
 
+# Stopped by bin/service-guard until the device is charging. The service is
+# still enabled then, and is shown that way.
+is_paused_for_battery() {
+    [ -f "$GUARD_PAUSED_FILE" ]
+}
+
 get_service_pid() {
     if [ "$LAUNCHES_SCRIPT" = "true" ]; then
         pgrep -fn "$SERVICE_NAME" 2>/dev/null | sort | head -n 1 || true
@@ -195,7 +203,7 @@ current_settings() {
     rm -f "$minui_list_file"
 
     jq -rM '{settings: .settings}' "$PAK_DIR/settings.json" >"$minui_list_file"
-    if service-is-running; then
+    if service-is-running || is_paused_for_battery; then
         jq '.settings[0].selected = 1' "$minui_list_file" >"$minui_list_file.tmp"
         mv "$minui_list_file.tmp" "$minui_list_file"
     fi
@@ -228,6 +236,11 @@ main_screen() {
     # setting that resolves it rather than interrupting with a dialog.
     if [ "$PLATFORM" = "h700" ] && [ "$(syncthing_selected_version)" = 2 ]; then
         jq '.settings[.settings | length] |= . + {"name": "Note", "options": ["2.x has bugs on h700"], "selected": 0, "features": {"unselectable": true}}' "$minui_list_file" >"$minui_list_file.tmp"
+        mv "$minui_list_file.tmp" "$minui_list_file"
+    fi
+
+    if is_paused_for_battery; then
+        jq '.settings[.settings | length] |= . + {"name": "Note", "options": ["Paused: battery low"], "selected": 0, "features": {"unselectable": true}}' "$minui_list_file" >"$minui_list_file.tmp"
         mv "$minui_list_file.tmp" "$minui_list_file"
     fi
 
@@ -290,6 +303,7 @@ main() {
     chmod +x "$PAK_DIR/bin/$PLATFORM/minui-list"
     chmod +x "$PAK_DIR/bin/$PLATFORM/minui-presenter"
     chmod +x "$PAK_DIR/bin/service-on"
+    chmod +x "$PAK_DIR/bin/service-guard"
     chmod +x "$PAK_DIR/bin/on-boot"
 
     if [ "$PLATFORM" = "rg35xxplus" ]; then
